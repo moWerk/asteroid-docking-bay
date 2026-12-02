@@ -34,14 +34,19 @@ esac
 case "$mode" in
     dhcp)
         # Clean any prior client on this iface, then up + a single DHCP attempt.
-        # dhclient -1 tries once and does not loop; it configures the iface with
-        # the lease. The caller reads the result from the kernel, not from here.
         dhclient -r "$iface" >/dev/null 2>&1 || true
         ip link set "$iface" up
-        # 25s: on this rig the watch's udhcpd leaves the first DISCOVER
-        # unanswered and replies to the second, ~19s in (measured by the
-        # porting session). A 10s window would time out before the lease.
-        dhclient -1 -timeout 25 "$iface" >/dev/null 2>&1 || true
+        # ISC dhclient has NO -timeout flag (that is udhcpc's, and passing it
+        # made dhclient exit at once with "Unknown command"); it reads `timeout`
+        # only from a config file. Cap the wait there at 25s — long enough for
+        # the watch's udhcpd, which leaves the first DISCOVER unanswered and
+        # replies to the second ~19s in (measured), short enough to stay under
+        # the op's own timeout. -1 = one attempt then exit; the caller reads the
+        # result from the kernel, not from here.
+        cf="$(mktemp)"
+        printf 'timeout 25;\n' > "$cf"
+        dhclient -1 -cf "$cf" "$iface" >/dev/null 2>&1 || true
+        rm -f "$cf"
         ip -4 -o addr show dev "$iface" | awk '{print $4}' | head -1
         ;;
     down)
