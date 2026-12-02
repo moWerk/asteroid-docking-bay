@@ -1,0 +1,55 @@
+#!/bin/bash
+# asteroid-docking-bay — host-link helper (runs as root via a NARROW sudoers
+# grant; see install.sh and /etc/sudoers.d/asteroid-docking-bay).
+#
+# Brings ONE watch's host-side USB network link up for an on-demand DHCP test,
+# or returns it to the unmanaged/down baseline. a-d-b's web backend is a
+# non-root --user service and cannot do CAP_NET_ADMIN work itself; this is the
+# only privileged runtime path, and the privilege is BOUNDED HERE, not in
+# sudoers: it refuses any interface that is not a watch USB-net device
+# (cdc_ncm / rndis_host), so it can never touch eth0/wlan0/the home LAN.
+#
+#   adb-hostlink <iface> dhcp   # link up, one-shot DHCP, prints leased CIDR
+#   adb-hostlink <iface> down   # release + flush + link down (the baseline)
+set -euo pipefail
+
+iface="${1:-}"
+mode="${2:-}"
+
+# 1. Sanitise: a single token, no slashes — it is interpolated into a /sys path.
+if [[ ! "$iface" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    echo "bad interface name" >&2; exit 2
+fi
+
+# 2. THE privilege boundary: the iface must be a USB CDC-NCM or RNDIS host
+#    netdev. A physical NIC (no .../device/driver of these names) fails here and
+#    is never touched, whatever sudoers would otherwise allow.
+drv="$(basename "$(realpath "/sys/class/net/${iface}/device/driver" 2>/dev/null || true)" 2>/dev/null || true)"
+case "$drv" in
+    cdc_ncm|rndis_host) : ;;
+    *) echo "refusing ${iface}: driver '${drv:-none}' is not a watch USB-net link" >&2
+       exit 3 ;;
+esac
+
+case "$mode" in
+    dhcp)
+        # Clean any prior client on this iface, then up + a single DHCP attempt.
+        # dhclient -1 tries once and does not loop; it configures the iface with
+        # the lease. The caller reads the result from the kernel, not from here.
+        dhclient -r "$iface" >/dev/null 2>&1 || true
+        ip link set "$iface" up
+        # 25s: on this rig the watch's udhcpd leaves the first DISCOVER
+        # unanswered and replies to the second, ~19s in (measured by the
+        # porting session). A 10s window would time out before the lease.
+        dhclient -1 -timeout 25 "$iface" >/dev/null 2>&1 || true
+        ip -4 -o addr show dev "$iface" | awk '{print $4}' | head -1
+        ;;
+    down)
+        # Back to the udev-rule baseline: release the lease, flush, link down.
+        dhclient -r "$iface" >/dev/null 2>&1 || true
+        ip addr flush dev "$iface" >/dev/null 2>&1 || true
+        ip link set "$iface" down
+        ;;
+    *)
+        echo "usage: adb-hostlink <iface> <dhcp|down>" >&2; exit 2 ;;
+esac

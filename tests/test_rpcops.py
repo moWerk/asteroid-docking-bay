@@ -108,7 +108,7 @@ def test_registered_ops_are_the_documented_contract():
         "bt.scan", "bt.pair",
         "watch.buzz", "watch.screen", "watch.screenshot", "screen.release_all",
         "watch.backup", "watch.restore", "watch.diagnostics", "watch.fbreport",
-        "watch.image", "ssh.switch_adb", "watch.switch_ssh",
+        "watch.image", "ssh.switch_adb", "watch.switch_ssh", "watch.hostlink",
         "port.set", "port.cycle", "port.poweroff", "port.declare_shelved", "port.clear", "port.reboot",
         "port.bootloader", "port.recovery", "port.continue",
         "port.hide", "hub.hide", "hub.rename", "socket.set",
@@ -2296,3 +2296,86 @@ def test_port_set_toggle_parks_off_and_unparks_on(monkeypatch):
     marked.clear()
     rpcops.DISPATCH._data["port.set"]({"loc": "1-1", "port": 1, "on": True})
     assert marked.get("parked_ts") == 0, marked            # un-parked
+
+
+# ── watch.hostlink: host-side DHCP-test op ────────────────────────────────────
+
+def _wire_hostlink(monkeypatch, *, iface="enp0s20u3u4u1", held=None,
+                   helper_exists=True, run_ret=(0, "", ""), owners=None):
+    monkeypatch.setattr(rpcops, "usb_net_link_for",
+                        lambda s: {"iface": iface} if iface else None)
+    monkeypatch.setattr(rpcops, "load_config", lambda: {})
+    monkeypatch.setattr(rpcops.oplock, "held", lambda c, s: held)
+    monkeypatch.setattr(rpcops.os.path, "exists", lambda p: helper_exists)
+    monkeypatch.setattr(rpcops, "_ipv4_route_ifaces_for", lambda a: owners or [])
+    calls = {}
+    def fake_run(cmd, **k):
+        calls["cmd"] = cmd
+        return run_ret
+    monkeypatch.setattr(rpcops, "_run", fake_run)
+    return calls
+
+
+def test_hostlink_rejects_bad_mode(monkeypatch):
+    _wire_hostlink(monkeypatch)
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "nope"})
+    assert d["ok"] is False and "mode" in d["error"]
+
+
+def test_hostlink_refuses_when_no_link(monkeypatch):
+    _wire_hostlink(monkeypatch, iface=None)
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is False and "USB-net link" in d["error"]
+
+
+def test_hostlink_refuses_under_oplock(monkeypatch):
+    _wire_hostlink(monkeypatch, held={"kind": "drain", "note": ""})
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is False and d.get("busy") == "drain"
+
+
+def test_hostlink_errors_when_helper_missing(monkeypatch):
+    _wire_hostlink(monkeypatch, helper_exists=False)
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is False and "install.sh" in d["error"]
+
+
+def test_hostlink_dhcp_returns_address(monkeypatch):
+    calls = _wire_hostlink(monkeypatch, iface="enpX",
+                           run_ret=(0, "192.168.99.37/24\n", ""))
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is True and d["address"] == "192.168.99.37/24"
+    assert "collision" not in d
+    # It goes through the sudo'd helper, non-interactively, for this iface.
+    assert "sudo -n" in calls["cmd"] and "enpX dhcp" in calls["cmd"]
+
+
+def test_hostlink_dhcp_flags_collision(monkeypatch):
+    _wire_hostlink(monkeypatch, iface="enpX",
+                   run_ret=(0, "192.168.2.15/24\n", ""), owners=["enpX", "enp0s20u1"])
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is True
+    assert d["collision"] == ["enp0s20u1"] and "route there" in d["warning"]
+
+
+def test_hostlink_dhcp_no_lease_is_an_error(monkeypatch):
+    _wire_hostlink(monkeypatch, run_ret=(0, "\n", ""))
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "dhcp"})
+    assert d["ok"] is False and "no DHCP lease" in d["error"]
+
+
+def test_hostlink_down_releases(monkeypatch):
+    calls = _wire_hostlink(monkeypatch, iface="enpX", run_ret=(0, "", ""))
+    d = rpcops.DISPATCH._data["watch.hostlink"]({"serial": "S1", "mode": "down"})
+    assert d["ok"] is True and d["mode"] == "down"
+    assert "enpX down" in calls["cmd"]
+
+
+def test_hostlink_helper_refuses_non_watch_iface():
+    """The root helper is the privilege boundary: it refuses any iface that is
+    not a cdc_ncm/rndis_host netdev, so sudo granting the path cannot be turned
+    into power over eth0/wlan0. Runs unprivileged (reads /sys only)."""
+    import subprocess
+    r = subprocess.run(["bash", "libexec/adb-hostlink", "eth0", "down"],
+                       capture_output=True, text=True)
+    assert r.returncode == 3 and "refusing" in r.stderr

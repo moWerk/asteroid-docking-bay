@@ -127,6 +127,20 @@ through the private `DISPATCH._data` rather than `Dispatcher.dispatch`, which
 skips the unknown-op check — as does `cli.cmd_status`. Recorded in the pre-1.0
 audit rather than untangled unattended.
 
+**The one privileged runtime path** is the host-link DHCP-test op
+(`watch.hostlink`): for the porting session to verify what a user's desktop
+gets off a watch, a-d-b brings that watch's host-side NCM/RNDIS interface up,
+runs a one-shot DHCP client, and returns the lease — then `down` returns it to
+the udev-managed baseline. The `--user` service cannot do CAP_NET_ADMIN, so the
+actual `ip`/`dhclient` work lives in a root-owned helper
+(`libexec/adb-hostlink`, installed to `/usr/local/lib/asteroid-docking-bay/`)
+reached through a NOPASSWD sudoers drop-in for exactly that path. The privilege
+is bounded inside the helper, not by sudoers: it refuses any interface whose
+driver is not `cdc_ncm`/`rndis_host`, so the grant can never touch a physical
+NIC. install.sh installs both in its one sudo block; until then the op returns
+a clean "not installed" error. This is the sole exception to the rootless,
+udev-only runtime posture.
+
 The background cache warmer (needs both `usb` and `fastboot`) lives in
 `ops`, with the operations: whichever process runs the ops — monolithic
 serve, or the split backend — starts exactly one warmer.

@@ -128,6 +128,10 @@ NEED_RULES=0
 NEED_GROUP=0
 RULES_SRC="udev/70-asteroid-docking-bay.rules"
 RULES_DST="${UDEV_RULES_DIR}/70-asteroid-docking-bay.rules"
+HELPER_SRC="libexec/adb-hostlink"
+HELPER_DST="/usr/local/lib/asteroid-docking-bay/adb-hostlink"
+SUDOERS_DST="/etc/sudoers.d/asteroid-docking-bay"
+NEED_HELPER=0
 
 if [[ -f "$RULES_SRC" ]] && ! cmp -s "$RULES_SRC" "$RULES_DST" 2>/dev/null; then
     NEED_RULES=1
@@ -137,9 +141,15 @@ fi
 if ! id -nG "$USER" | tr ' ' '\n' | grep -qx users; then
     NEED_GROUP=1
 fi
+# The host-link DHCP-test op needs a root helper plus a NOPASSWD sudoers line
+# for exactly that helper — a-d-b's --user service cannot bring an iface up or
+# run DHCP itself. Install when the helper differs or the drop-in is absent.
+if [[ -f "$HELPER_SRC" ]] && { ! cmp -s "$HELPER_SRC" "$HELPER_DST" 2>/dev/null || [[ ! -e "$SUDOERS_DST" ]]; }; then
+    NEED_HELPER=1
+fi
 
 if [[ $SKIP_ROOT -eq 1 ]]; then
-    if [[ $NEED_RULES -eq 1 || $NEED_GROUP -eq 1 ]]; then
+    if [[ $NEED_RULES -eq 1 || $NEED_GROUP -eq 1 || $NEED_HELPER -eq 1 ]]; then
         echo ""
         echo "Skipping privileged setup (--no-root). Still to do by hand:"
         if [[ $NEED_RULES -eq 1 ]]; then
@@ -149,8 +159,12 @@ if [[ $SKIP_ROOT -eq 1 ]]; then
         if [[ $NEED_GROUP -eq 1 ]]; then
             echo "  sudo usermod -aG users ${USER}   # then log out and back in"
         fi
+        if [[ $NEED_HELPER -eq 1 ]]; then
+            echo "  sudo install -D -m 755 ${HELPER_SRC} ${HELPER_DST}"
+            echo "  echo '${USER} ALL=(root) NOPASSWD: ${HELPER_DST}' | sudo install -m 440 /dev/stdin ${SUDOERS_DST}"
+        fi
     fi
-elif [[ $NEED_RULES -eq 0 && $NEED_GROUP -eq 0 ]]; then
+elif [[ $NEED_RULES -eq 0 && $NEED_GROUP -eq 0 && $NEED_HELPER -eq 0 ]]; then
     echo "Privileged setup already in place (udev rules current, group membership ok)."
 elif ! command -v sudo &>/dev/null; then
     echo ""
@@ -161,6 +175,10 @@ elif ! command -v sudo &>/dev/null; then
     if [[ $NEED_GROUP -eq 1 ]]; then
         echo "  usermod -aG users ${USER}"
     fi
+    if [[ $NEED_HELPER -eq 1 ]]; then
+        echo "  install -D -m 755 ${HELPER_SRC} ${HELPER_DST}"
+        echo "  echo '${USER} ALL=(root) NOPASSWD: ${HELPER_DST}' | install -m 440 /dev/stdin ${SUDOERS_DST}"
+    fi
 else
     echo ""
     echo "Privileged setup — sudo will ask for your password ONCE:"
@@ -170,9 +188,13 @@ else
     if [[ $NEED_GROUP -eq 1 ]]; then
         echo "  • add ${USER} to the 'users' group (the rules grant access through it)"
     fi
-    if sudo bash -s -- "$NEED_RULES" "$NEED_GROUP" "$RULES_SRC" "$RULES_DST" "$USER" <<'ROOT_BLOCK'
+    if [[ $NEED_HELPER -eq 1 ]]; then
+        echo "  • host-link helper + a NOPASSWD sudoers line for the DHCP-test op"
+    fi
+    if sudo bash -s -- "$NEED_RULES" "$NEED_GROUP" "$RULES_SRC" "$RULES_DST" "$USER" "$NEED_HELPER" "$HELPER_SRC" "$HELPER_DST" "$SUDOERS_DST" <<'ROOT_BLOCK'
 set -euo pipefail
 need_rules="$1"; need_group="$2"; src="$3"; dst="$4"; who="$5"
+need_helper="$6"; helper_src="$7"; helper_dst="$8"; sudoers_dst="$9"
 if [[ "$need_rules" == "1" ]]; then
     install -m 644 "$src" "$dst"
     udevadm control --reload-rules
@@ -182,6 +204,21 @@ fi
 if [[ "$need_group" == "1" ]]; then
     usermod -aG users "$who"
     echo "  ✓ ${who} added to the 'users' group"
+fi
+if [[ "$need_helper" == "1" ]]; then
+    install -D -m 755 "$helper_src" "$helper_dst"
+    # Validate the sudoers line on a TEMP file before placing it: a malformed
+    # drop-in breaks sudo host-wide. Drop-in name has no dot (sudo skips those)
+    # and must be mode 0440.
+    tmp="$(mktemp)"
+    printf '%s ALL=(root) NOPASSWD: %s\n' "$who" "$helper_dst" > "$tmp"
+    if visudo -cf "$tmp" >/dev/null; then
+        install -m 440 "$tmp" "$sudoers_dst"
+        echo "  ✓ host-link helper + sudoers installed"
+    else
+        echo "  ! sudoers validation failed — host-link DHCP op left unarmed" >&2
+    fi
+    rm -f "$tmp"
 fi
 ROOT_BLOCK
     then

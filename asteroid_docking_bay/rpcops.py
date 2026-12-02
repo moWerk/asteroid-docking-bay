@@ -22,6 +22,7 @@ import base64
 import copy
 import json
 import logging
+import os
 import queue
 import re
 import shutil
@@ -1045,6 +1046,92 @@ def _watch_switch_ssh(args):
                 "error": "usb-moded did not switch mode — its service may be "
                          "down on this watch (a known device-specific issue)"}
     return {"ok": True, "ip": ip}
+
+
+# The root helper the host-link op reaches through a narrow sudoers grant; a-d-b
+# runs as a non-root --user service and cannot bring an iface up or run DHCP
+# itself. Installed by install.sh; the op is inert until it exists.
+_HOSTLINK_HELPER = "/usr/local/lib/asteroid-docking-bay/adb-hostlink"
+
+
+def _ipv4_route_ifaces_for(addr: str) -> "list[str]":
+    """Host ifaces holding a CONNECTED route to the /24 that contains `addr`
+    (e.g. '192.168.99.37'). Two of them is the dead-second-link collision — the
+    kernel sends the whole /24 down the first. Read-only and unprivileged
+    (`ip route` is world-readable)."""
+    try:
+        import ipaddress
+        net = str(ipaddress.ip_network(addr + "/24", strict=False))
+    except ValueError:
+        return []
+    rc, out, _ = _run("ip -4 -o route show", check=False, timeout=5)
+    if rc != 0:
+        return []
+    ifaces = []
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if parts and parts[0] == net and "via" not in parts and "dev" in parts:
+            ifaces.append(parts[parts.index("dev") + 1])
+    return ifaces
+
+
+@DISPATCH.op("watch.hostlink")
+def _watch_hostlink(args):
+    """Bring a watch's host-side USB network link up for an on-demand DHCP test,
+    or return it to the unmanaged/down baseline.
+
+    For the porting session (the rig's target user) to verify what a user's
+    desktop gets off a watch: a DHCP lease, then ssh + transfer. The actual
+    up/DHCP/down runs in a root helper reached through a narrow sudoers grant
+    (install.sh) — a-d-b's --user service cannot do CAP_NET_ADMIN itself, and
+    its udev rule otherwise keeps this side unmanaged and down. Inert until the
+    helper is installed."""
+    serial = args.get("serial")
+    mode = args.get("mode")
+    if not serial:
+        return {"ok": False, "error": "no serial"}
+    if mode not in ("dhcp", "down"):
+        return {"ok": False, "error": "mode must be 'dhcp' or 'down'"}
+    # A DHCP transaction is a network event ON the watch; refuse under an op so
+    # it cannot silently contaminate a drain/wanze/charge measurement.
+    lock = oplock.held(load_config(), serial)
+    if lock:
+        return {"ok": False, "busy": lock.get("kind"),
+                "error": f"this watch is held: {oplock.describe(lock)} — a DHCP "
+                         f"test would disturb that operation"}
+    iface = (usb_net_link_for(serial) or {}).get("iface")
+    if not iface:
+        return {"ok": False, "error": f"{serial} exposes no host USB-net link — "
+                "it must be in a mode that presents NCM/RNDIS (developer_mode)"}
+    if not os.path.exists(_HOSTLINK_HELPER):
+        return {"ok": False, "error": "host-link helper not installed — run "
+                "./install.sh (it installs the helper + sudoers in one sudo "
+                "block)"}
+    # sudo -n: never prompt. The sudoers drop-in is NOPASSWD for exactly this
+    # helper, so this succeeds non-interactively or fails cleanly.
+    rc, out, err = _run(f"sudo -n {_HOSTLINK_HELPER} {iface} {mode}",
+                        check=False, timeout=40)
+    if rc != 0:
+        return {"ok": False, "iface": iface,
+                "error": (err or out or f"helper exited {rc}").strip()}
+    if mode == "down":
+        return {"ok": True, "iface": iface, "mode": "down"}
+    addr = ((out or "").strip().splitlines() or [""])[-1].strip() or None
+    if not addr:
+        return {"ok": False, "iface": iface,
+                "error": "link up but no DHCP lease — the watch may be "
+                "unprovisioned or its udhcpd not answering"}
+    result = {"ok": True, "iface": iface, "address": addr}
+    # Flag a /24 collision: on this rig the Pro1-X permanently owns
+    # 192.168.2.0/24, so a watch still at the default .2.15 collides with it;
+    # one on its own provisioned /24 does not.
+    others = [i for i in _ipv4_route_ifaces_for(addr.split("/")[0]) if i != iface]
+    if others:
+        result["collision"] = others
+        result["warning"] = (f"{addr.split('/')[0]}'s /24 is also on "
+                              f"{', '.join(others)} — traffic to the watch may "
+                              f"route there instead; give this watch its own /24")
+    return result
 
 
 @DISPATCH.op("watch.diagnostics")

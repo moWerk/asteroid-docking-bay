@@ -62,6 +62,7 @@ _JSON_ROUTES = [
     ("POST", "/api/watch/<serial>/settime",        "watch.settime",   {},             False),
     ("POST", "/api/watch/<serial>/notify",         "watch.notify",    {},             False),
     ("POST", "/api/watch/<serial>/buzz",           "watch.buzz",      {},             False),
+    ("POST", "/api/watch/<serial>/hostlink/<mode>", "watch.hostlink", {},             True),
     ("POST", "/api/on/<loc>/<port:int>",           "port.set",        {"on": True},   True),
     ("POST", "/api/off/<loc>/<port:int>",          "port.set",        {"on": False},  True),
     ("POST", "/api/poweroff/<loc>/<port:int>",     "port.poweroff",   {},             True),
