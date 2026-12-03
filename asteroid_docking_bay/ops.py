@@ -540,9 +540,18 @@ def _background_warmer() -> None:
                 maybe_heal_wedged_adb()
             cfg = load_config()
             if not bus_busy:
-                _maybe_realign_stray_ssh(cfg)
+                # DISABLED 2026-12-03 — these two AUTONOMOUSLY actuate the bus
+                # and, on the RTS5411 cascade, each actuation re-enumerates the
+                # hub (volatile PPPS re-powers every port), which the re-shelve
+                # watchdog then reacts to by actuating again: a feedback storm
+                # that lit the whole fleet on a bare watch plug-in (proven in
+                # the service log 19:20-19:22). a-d-b must only touch port power
+                # on an explicit user action, never on its own. Left off until
+                # redesigned so it can never run a bus-renegotiating op in
+                # reaction to a bus event. Reads below stay (the UI needs them).
+                #   _maybe_realign_stray_ssh(cfg)   # auto SSH realign + power-cycle
+                #   _maybe_reshelve_repowered(cfg)  # auto re-shelve watchdog
                 _warm_port_power(cfg)
-                _maybe_reshelve_repowered(cfg)
                 _maybe_mirror_to_orbit(cfg)
             # NOTE: the warmer no longer polls EMPTY ports. Reading an empty
             # port's `disable` attr is slow (hangs for seconds on a powered-down

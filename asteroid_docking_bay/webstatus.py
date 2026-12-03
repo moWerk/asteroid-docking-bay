@@ -1294,7 +1294,12 @@ def _web_status_data(cfg: dict) -> list[dict]:
             busy   = bool(flashing or charging_active
                           or (drain and drain["active"])
                           or (workbench and workbench["active"]))
-            _maybe_self_heal_fake_power(slot, loc, port_num, wedged, busy, cfg)
+            # DISABLED 2026-12-03: autonomous bus actuation from the status
+            # build. This runs on EVERY /api/status poll (hundreds per hour),
+            # and a self-heal power-cycle re-enumerates the RTS5411 cascade,
+            # feeding the re-power storm. a-d-b must touch port power ONLY on an
+            # explicit user action. Off until redesigned.
+            #   _maybe_self_heal_fake_power(slot, loc, port_num, wedged, busy, cfg)
             # Only probe a watch that is actually reachable and idle; the read
             # is cached for ten minutes, so this costs one adb call per watch
             # per TTL rather than one per refresh.
@@ -1305,8 +1310,12 @@ def _web_status_data(cfg: dict) -> list[dict]:
             comp = gadget_composition(f"{loc}.{port_num}")
             wanze_here = (wanze_mod.detect(serial)
                           if adb_state == "device" and not busy else None)
-            if not busy:
-                _maybe_align_usb_mode(serial, adb_state, cfg)
+            # DISABLED 2026-12-03: autonomous USB-mode realign + stray-SSH
+            # recovery power-cycle, also fired from every status poll. Same
+            # reason as above — no autonomous bus actuation. Off until
+            # redesigned.
+            #   if not busy:
+            #       _maybe_align_usb_mode(serial, adb_state, cfg)
             hub_ports.append({
                 "port": port_num, "codename": display_codename,
                 "machine": machine, "serial": serial,
