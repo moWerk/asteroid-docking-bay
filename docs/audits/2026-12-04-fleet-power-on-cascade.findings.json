@@ -1,0 +1,59 @@
+{
+  "audit": "2026-12-04-fleet-power-on-cascade",
+  "title": "The whole fleet powers on by itself (power-on cascade)",
+  "date": "2026-12-04",
+  "summary": "Two independent causes made the 1-3 cascade power on every watch unbidden and churn for minutes. (1) a-d-b autonomously actuated the bus (re-shelve watchdog + stray-SSH auto-cycle + fake-power self-heal), amplifying hub events into a feedback storm. (2) hoki's sustained watch->host NCM stream electrically reset the 1-3 ROOT port (usb1-port3, 'disabled by hub (EMI?)'), forcing the whole cascade to re-enumerate and re-power. The agent misdiagnosed both for most of the investigation.",
+  "findings": [
+    {
+      "id": "F1-autonomous-bus-actuation",
+      "severity": "high",
+      "status": "fixed-disabled-pending-redesign",
+      "cause": "ours",
+      "title": "a-d-b actuated port power with no user action, in a feedback loop",
+      "detail": "The re-shelve watchdog (_maybe_reshelve_repowered, 5324f26, 2026-11-27) re-shelved ports after a hub re-enumeration; the VBUS cut it issued re-enumerated the hub, re-powering ports, which it saw as 're-powered' and actuated again. The stray-SSH realign (_maybe_realign_stray_ssh in the warmer; _maybe_align_usb_mode -> _recover_unreachable_ssh_watch on every status poll) and the fake-power self-heal (_maybe_self_heal_fake_power, every status poll) added more autonomous actuation. /api/status ran 801x/40min, so the status-path actuators fired constantly.",
+      "evidence": "service log 2026-12-03 19:20:29-19:22:04: entire fleet powered off one watch per ~10s, with an 'automatic recovery cycle' firing mid-sequence.",
+      "fix": "All three disabled (4d90d95, 45b764d). Warmer + status build now read-only; explicit ops untouched. Redesign or drop before re-enabling: must never run a bus-renegotiating op in reaction to a bus event."
+    },
+    {
+      "id": "F2-hoki-in-stream-root-port-emi",
+      "severity": "high",
+      "status": "trigger-removed-topology-fix-pending",
+      "cause": "hardware/gadget (hoki-specific)",
+      "title": "hoki's inbound NCM stream resets the 1-3 root port, re-powering the whole cascade",
+      "detail": "A sustained watch->host (bulk IN) NCM stream from hoki (K6F1041337B1510, 1-3.2) causes 'usb usb1-port3: disabled by hub (EMI?)' on the ROOT port of the 1-3 tree. The host disables+re-enables the root port, the whole RTS5411 cascade re-enumerates (device 78->17), every port returns to powered-default, ~20 watches enumerate at once -> xHCI slot exhaustion (error -12).",
+      "evidence": "kernel 2026-12-04 01:53:40.627 usb1-port3 EMI then full-cascade re-enumeration; porting-session controlled isolation across 01:32/01:42/01:53 incidents.",
+      "isolation": [
+        "fires at the START of the watch->host (IN) stream only; never link-up (3/3 clean), never ssh handshake, never host->watch upload",
+        "rate-independent: upload throttled to ~2 MB/s (scp -l 16000) ran clean; reset still hit at IN-stream start -> signal integrity, not throughput",
+        "hoki-specific: triggerfish/aurora/medaka ran 20 MB IN on the same cascade with no EMI"
+      ],
+      "lead": "host registers hoki as 'cdc_ncm ... CDC NCM (NO ZLP)'; a no-zero-length-packet gadget quirk under a sustained IN stream is a classic signal-integrity provoker. Watch-side (porting session's domain); recorded as lead, not conclusion.",
+      "related": "Same 'disabled by hub (EMI?)' signature as the 2026-08-15 fleet-power-on incident (bulk transfers against hoki).",
+      "fix": "Trigger removed (porting session stopped hoki work on 1-3). hoki's transfer test needs its own root port/controller off the shared cascade. No a-d-b code fix; the 2026-12-02 hostlink op merely made the transfer test possible, exposing the quirk."
+    },
+    {
+      "id": "F3-xhci-slot-exhaustion-amplifier",
+      "severity": "medium",
+      "status": "known-structural",
+      "cause": "topology",
+      "title": "~20 watches on one host controller turn any cascade re-enumeration into a sustained storm",
+      "detail": "A single root-port reset would settle harmlessly with a small fleet. With ~20 watches on one xHCI, the forced re-enumeration blows the 32-slot budget (2026-07-25 brittleness audit) -> error -12 -> watches fail to configure, retry, disconnect/reconnect until enough are powered down. This is why 'it worked weeks ago' (smaller/less-docked fleet) and why both causes above detonate so visibly now.",
+      "fix": "Keep far fewer watches on a shared cascade than the slot budget, or split the fleet across controllers. a-d-b's slot gauge / refuse-if-bus-full can warn, not prevent the hardware re-power."
+    },
+    {
+      "id": "F4-process-misdiagnosis",
+      "severity": "process",
+      "status": "lesson-recorded",
+      "cause": "ours",
+      "title": "The agent repeatedly overrode the operator's correct observation with a prior theory",
+      "detail": "moWerk reported from the first message that it was new and that normal use triggered it. The agent attributed it to inherent hub flakiness instead, then floated two further wrong hypotheses (sysfs not cutting VBUS; too-many-watches topology) and one wrong fix (op pacing) - each refuted by the operator's ground truth or logic. Diagnosis converged only on raw kernel evidence + the porting session's controlled isolation.",
+      "lesson": "When the operator reports that something that worked now breaks on normal use, treat it as primary evidence of a regression first; do not fit it to a known-fragility story. Go to the raw log before theorising."
+    }
+  ],
+  "state_after": {
+    "adb_bus_touch": "zero (no autonomous actuation, no libusb sweeps; sysfs reads only)",
+    "charge_timer": "stopped",
+    "hoki_trigger": "removed (porting session off 1-3)",
+    "web_ui_power_control": "works unchanged (explicit ops only)"
+  }
+}
