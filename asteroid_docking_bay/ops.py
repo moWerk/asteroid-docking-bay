@@ -532,8 +532,15 @@ def _background_warmer() -> None:
             # bus: the fastboot scan is a libusb sweep that races enumeration and
             # can wedge the bus (audit B9). It just runs a cycle later.
             bus_busy = _bus_read_active > 0
-            if not bus_busy and fastboot._fb_list_due():
-                fastboot._fastboot_poll()
+            # DISABLED 2026-12-04 (moWerk): the background fastboot poll is a
+            # libusb sweep of the whole bus. It sets no power, but it enumerates
+            # every device and can jostle the flaky RTS5411 cascade into
+            # re-enumerating (audit B9). With a-d-b otherwise read-only now, this
+            # was its last background bus-touch; off so a-d-b is provably
+            # zero-touch while the rig is stabilised. A fastboot watch is still
+            # found on demand by the explicit ops; only the background scan stops.
+            #   if not bus_busy and fastboot._fb_list_due():
+            #       fastboot._fastboot_poll()
             # Recover a wedged adb server (lists nothing though watches are on
             # the bus) — the whole rig looks dead otherwise (audit A2).
             if not bus_busy:
