@@ -25,7 +25,7 @@
       "isolation": [
         "fires at the START of the watch->host (IN) stream only; never link-up (3/3 clean), never ssh handshake, never host->watch upload",
         "rate-independent: upload throttled to ~2 MB/s (scp -l 16000) ran clean; reset still hit at IN-stream start -> signal integrity, not throughput",
-        "hoki-specific: triggerfish/aurora/medaka ran 20 MB IN on the same cascade with no EMI"
+        "hoki-specific AND not rate/volume: triggerfish/aurora/medaka ran 20 MB IN on the same cascade with no EMI; aurora did it fast (~13.7 MB/s, 2026-12-04 03:35) still clean, while hoki trips at IN-stream start regardless of rate -> hoki's own gadget/NCM behaviour, not bulk-IN in general"
       ],
       "lead": "host registers hoki as 'cdc_ncm ... CDC NCM (NO ZLP)'; a no-zero-length-packet gadget quirk under a sustained IN stream is a classic signal-integrity provoker. Watch-side (porting session's domain); recorded as lead, not conclusion.",
       "related": "Same 'disabled by hub (EMI?)' signature as the 2026-08-15 fleet-power-on incident (bulk transfers against hoki).",

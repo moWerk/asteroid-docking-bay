@@ -85,8 +85,12 @@ sequence `hostlink dhcp → scp 20 MB host→watch → scp watch→host`):
   clean; the reset still hit at the start of the IN stream. So it is signal
   integrity, not throughput — which is why "reduce the transfer speed" did not
   help.
-- **hoki-specific:** triggerfish, aurora and medaka each ran 20 MB watch→host
-  on the *same* cascade with no EMI. It is not NCM transfer testing in general.
+- **hoki-specific, and not a rate/volume effect:** triggerfish, aurora and
+  medaka each ran 20 MB watch→host on the *same* cascade with no EMI — and
+  crucially aurora (2026-12-04 ~03:35) did it **fast**, ~13.7 MB/s in 1.46 s,
+  still clean, while hoki trips at the *start* of its IN stream regardless of
+  rate. So it is neither bulk-IN volume nor speed; it is hoki's own gadget/NCM
+  behaviour (the `NO ZLP` quirk, or its electrical draw under TX).
 
 **Lead (watch-side, not confirmed cause):** the host registers hoki as
 `cdc_ncm … CDC NCM (NO ZLP)`. A no-zero-length-packet gadget quirk under a
