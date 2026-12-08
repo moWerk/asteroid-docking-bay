@@ -559,7 +559,7 @@ def _background_warmer() -> None:
                 #   _maybe_realign_stray_ssh(cfg)   # auto SSH realign + power-cycle
                 #   _maybe_reshelve_repowered(cfg)  # auto re-shelve watchdog
                 _warm_port_power(cfg)
-                _maybe_mirror_to_orbit(cfg)
+                # _maybe_mirror_to_orbit(cfg)  # DISABLED 2026-12-08 (see orbit loop below)
             # NOTE: the warmer no longer polls EMPTY ports. Reading an empty
             # port's `disable` attr is slow (hangs for seconds on a powered-down
             # port) AND renegotiates these flaky A16/USB3 hubs — which knocks the
@@ -572,7 +572,15 @@ def _background_warmer() -> None:
             # TCP connect) and cache the verdict, so the status path shows a live
             # WiFi badge without blocking. A reachable member also gets a fresh
             # battery read over its link, recorded to last_seen for its row.
-            for serial, member in orbit_members(cfg).items():
+            # DISABLED 2026-12-08: this Orbit reachability+battery loop does a
+            # TCP connect PLUS an SSH session to every Orbit member every ~5s.
+            # swift was auto-added to Orbit (WiFi 192.168.176.105) and then
+            # docked on 1-3.3.3 p4; the probe kept connecting to it over WiFi
+            # every cycle, which the porting session (actively working on swift)
+            # saw as someone connecting/disconnecting every ~10s. a-d-b must not
+            # autonomously connect to a watch in active use. Off until the probe
+            # is reworked to honour that (or until the rig is stabilised).
+            for serial, member in ():
                 # A HELD watch is left alone. This probe is a TCP connect
                 # every 5 s plus an ssh session whenever it answers, which on
                 # a watch being measured is a network wakeup every five
