@@ -581,3 +581,35 @@ def test_getprop_codename_ignores_linker_warnings():
         return 1, "", ""        # no asteroid-release / hw-release / os-release
 
     assert get_watch_codename("S1", shell=shell) == "sturgeon"
+
+
+def test_ensure_adb_server_starts_under_the_lock(monkeypatch, tmp_path):
+    """ensure_adb_server keeps one server alive by running `adb start-server`
+    under the cross-process lock, so a-d-b's concurrent status-sweep clients
+    never both spawn a server and SIGABRT on 'Address already in use'
+    (2026-12-08). It holds the flock for the spawn and releases it after."""
+    import asteroid_docking_bay.adb as adbmod
+    calls = []
+    monkeypatch.setattr(adbmod, "_run",
+                        lambda cmd, **k: calls.append(cmd) or (0, "", ""))
+    # isolate the lockfile so the test never touches the real one
+    monkeypatch.setattr(adbmod, "_ADB_LOCKFILE", tmp_path / "adb.lock")
+    monkeypatch.setattr(adbmod, "_adb_lock_fd", None)
+
+    adbmod.ensure_adb_server()
+    assert calls == ["adb start-server"], calls
+    # the fd is opened and the flock is released (re-acquirable) — a second
+    # call must not deadlock or raise.
+    adbmod.ensure_adb_server()
+    assert calls == ["adb start-server", "adb start-server"]
+
+
+def test_ensure_adb_server_never_raises(monkeypatch, tmp_path):
+    """Best-effort: a failing start-server or lock must not propagate (it runs
+    in the warmer, which must not die)."""
+    import asteroid_docking_bay.adb as adbmod
+    monkeypatch.setattr(adbmod, "_ADB_LOCKFILE", tmp_path / "adb.lock")
+    monkeypatch.setattr(adbmod, "_adb_lock_fd", None)
+    def boom(cmd, **k): raise OSError("no adb")
+    monkeypatch.setattr(adbmod, "_run", boom)
+    adbmod.ensure_adb_server()   # must not raise

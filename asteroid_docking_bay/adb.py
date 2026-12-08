@@ -5,9 +5,55 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import os
+import threading
 import time
+from pathlib import Path
 
 from .util import _run, log
+
+
+# Cross-process serialization for STARTING the adb server, mirroring usb's
+# _uhubctl_lock. When no server is running, several adb CLIENTS (a-d-b's status
+# sweep across its web/CLI/timer processes, plus any other tool) each try to
+# auto-spawn one and install the smartsocket listener; the losers abort with
+# "Address already in use" (123 SIGABRT coredumps on 2026-12-08, while hoki's
+# flaky transport kept crashing the server). Keeping ONE server alive, spawned
+# under this lock so two a-d-b processes never race the spawn, removes the race.
+# It deliberately does NOT serialize client calls, so a hung transport cannot
+# block every other adb call behind it.
+_adb_lock = threading.RLock()
+_ADB_LOCKFILE = Path.home() / ".local/state/asteroid-docking-bay/adb.lock"
+_adb_lock_fd: "int | None" = None
+
+
+@contextlib.contextmanager
+def _adb_server_lock():
+    """Hold the in-process + cross-process adb-server lock for the block."""
+    global _adb_lock_fd
+    with _adb_lock:
+        if _adb_lock_fd is None:
+            _ADB_LOCKFILE.parent.mkdir(parents=True, exist_ok=True)
+            _adb_lock_fd = os.open(_ADB_LOCKFILE, os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(_adb_lock_fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(_adb_lock_fd, fcntl.LOCK_UN)
+
+
+def ensure_adb_server() -> None:
+    """Make sure exactly one adb server is running, spawning it under the lock
+    so concurrent a-d-b processes never both try to. A cheap no-op when a server
+    is already up (`adb start-server` just returns). Call it before/around adb
+    client work so clients find a server and never spawn-race. Never raises."""
+    try:
+        with _adb_server_lock():
+            _run("adb start-server", check=False, timeout=8)
+    except OSError as exc:
+        log.debug("ensure_adb_server: %s", exc)
 
 
 def parse_adb_devices(out: str) -> dict[str, dict]:
@@ -120,8 +166,9 @@ def maybe_heal_wedged_adb() -> bool:
     log.warning("adb server wedged: %d adb-mode watch(es) on the bus but not "
                 "listed by adb (%s) — restarting adb server",
                 len(persistent), ", ".join(sorted(persistent)))
-    _run("adb kill-server", check=False, timeout=8)
-    _run("adb start-server", check=False, timeout=8)
+    with _adb_server_lock():
+        _run("adb kill-server", check=False, timeout=8)
+        _run("adb start-server", check=False, timeout=8)
     return True
 
 

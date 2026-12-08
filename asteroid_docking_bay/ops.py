@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .util import _run, log, onboarding_active
 from .adb import (adb_devices, adb_devices_checked, adb_shell, battery_and_screen,
-                  get_battery_level,
+                  ensure_adb_server, get_battery_level,
                   maybe_heal_wedged_adb, wait_serial_online)
 from .config import (ChargeConfig, FlashConfig, charge_config, find_codename_for_loc_port,
                      find_port_for_codename, find_serial_for_loc_port,
@@ -519,6 +519,14 @@ def _maybe_reshelve_repowered(cfg: dict) -> None:
     _reshelve_one(cfg)
 
 
+# DISABLED 2026-12-08: the Orbit reachability+battery probe (see the loop in
+# the warmer). It connected to every Orbit member over WiFi every ~5s; swift,
+# auto-added to Orbit and then docked, got hammered, which the porting session
+# saw as connect/disconnect every ~10s. Flip to True to restore once the probe
+# honours a watch in active use.
+_ORBIT_PROBE_ENABLED = False
+
+
 def _background_warmer() -> None:
     """Background daemon feeding the two slow caches so the status path never
     blocks: usb's port-power cache (a `disable` read is a slow, variable USB
@@ -541,6 +549,10 @@ def _background_warmer() -> None:
             # found on demand by the explicit ops; only the background scan stops.
             #   if not bus_busy and fastboot._fb_list_due():
             #       fastboot._fastboot_poll()
+            # Keep ONE adb server alive, spawned under the cross-process lock,
+            # so a-d-b's frequent status-sweep clients find a server and never
+            # race to spawn one (the "Address already in use" SIGABRT storm).
+            ensure_adb_server()
             # Recover a wedged adb server (lists nothing though watches are on
             # the bus) — the whole rig looks dead otherwise (audit A2).
             if not bus_busy:
@@ -580,7 +592,8 @@ def _background_warmer() -> None:
             # saw as someone connecting/disconnecting every ~10s. a-d-b must not
             # autonomously connect to a watch in active use. Off until the probe
             # is reworked to honour that (or until the rig is stabilised).
-            for serial, member in ():
+            for serial, member in (orbit_members(cfg).items() if _ORBIT_PROBE_ENABLED
+                                    else ()):
                 # A HELD watch is left alone. This probe is a TCP connect
                 # every 5 s plus an ssh session whenever it answers, which on
                 # a watch being measured is a network wakeup every five
