@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Timo Könnecke (moWerk) <mo@mowerk.net>
+# udev rule for asteroid-docking-bay — USB-NCM watch host-side bring-up
+# -------------------------------------------------------------------------
+# Newer watches (configfs kernels: aurora, sol) offer adb and a CDC-NCM network
+# function on ONE gadget, so ssh and adb are available at the same time. ssh
+# over that link needs no addressing at all: sshd listens on [::]:22, and an
+# IPv6 link-local with a scope (fe80::…%iface) reaches it with nothing assigned
+# on either side and no collisions, because the scope names the interface.
+#
+# The one thing in the way is the HOST end: the interface comes up admin-down
+# with no IPv6 link-local. This rule puts it under kernel defaults
+# (addr_gen_mode=0, so the kernel generates an EUI-64 link-local) and brings it
+# up. Pair it with 90-asteroid-docking-bay-ncm.conf, which tells NetworkManager
+# to leave cdc_ncm devices alone; without that, NM can revert addr_gen_mode.
+#
+# WHY THIS LIVES IN A 90- FILE (not alongside the hub rules in 70-):
+# A net device is renamed to its predictable name (enp0s20u3u4u3i1) by the
+# net_setup_link builtin in /usr/lib/udev/rules.d/80-net-setup-link.rules, and
+# NetworkManager classifies it in 84-/85-nm-*.rules. A RUN+= is queued and runs
+# only after ALL rules finish — but its arguments are substituted when the rule
+# is read. A copy of this rule in a 70- file therefore substitutes $name to the
+# PRE-rename kernel name, then runs `ip link set dev <old-name> up` after the
+# rename, against a name that no longer exists — a silent no-op, which is why
+# the interface stayed down. Numbered 90, this rule is read after the rename, so
+# $name is the final name, and it runs after NM has classified the device, so
+# nothing comes afterward to put it back down. (ID_NET_DRIVER is already set by
+# the net_driver builtin in 50-udev-default.rules, so the match holds at either
+# stage; the rename is the part that needs us to run late.)
+#
+# Verified on the rig 2026-08-16: with a link-local present,
+#   ping -6 ff02::1%<iface>   →  fe80::ba:45ff:fe0b:aeb8
+#   ssh -6 ceres@fe80::ba:45ff:fe0b:aeb8%<iface>   →  sol, AsteroidOS 2.2-nightly
+# both entirely unprivileged. Note ssh takes NO brackets around the address;
+# brackets are URL syntax and ssh rejects them.
+ACTION=="add", SUBSYSTEM=="net", ENV{ID_NET_DRIVER}=="cdc_ncm", \
+    RUN+="/bin/sh -c 'sysctl -qw net.ipv6.conf.$name.addr_gen_mode=0; ip link set dev $name up'"

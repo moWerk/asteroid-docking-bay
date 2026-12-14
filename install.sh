@@ -126,16 +126,21 @@ systemctl --user daemon-reload
 
 NEED_RULES=0
 NEED_GROUP=0
-RULES_SRC="udev/70-asteroid-docking-bay.rules"
-RULES_DST="${UDEV_RULES_DIR}/70-asteroid-docking-bay.rules"
+RULES_SRC_DIR="udev"
+RULES_DST_DIR="${UDEV_RULES_DIR}"
 HELPER_SRC="libexec/adb-hostlink"
 HELPER_DST="/usr/local/lib/asteroid-docking-bay/adb-hostlink"
 SUDOERS_DST="/etc/sudoers.d/asteroid-docking-bay"
 NEED_HELPER=0
 
-if [[ -f "$RULES_SRC" ]] && ! cmp -s "$RULES_SRC" "$RULES_DST" 2>/dev/null; then
-    NEED_RULES=1
-fi
+# Every udev/*.rules file is installed (hub power + adb access in the 70- file,
+# the USB-NCM host-side bring-up in the 90- file). Reinstall if any differs.
+for src in "$RULES_SRC_DIR"/*.rules; do
+    [[ -f "$src" ]] || continue
+    if ! cmp -s "$src" "${RULES_DST_DIR}/$(basename "$src")" 2>/dev/null; then
+        NEED_RULES=1
+    fi
+done
 # The rules grant access through the 'users' group; without membership they
 # have no effect and a-d-b silently falls back to slow, root-requiring paths.
 if ! id -nG "$USER" | tr ' ' '\n' | grep -qx users; then
@@ -153,7 +158,7 @@ if [[ $SKIP_ROOT -eq 1 ]]; then
         echo ""
         echo "Skipping privileged setup (--no-root). Still to do by hand:"
         if [[ $NEED_RULES -eq 1 ]]; then
-            echo "  sudo install -m 644 ${RULES_SRC} ${RULES_DST}"
+            echo "  sudo install -m 644 ${RULES_SRC_DIR}/*.rules ${RULES_DST_DIR}/"
             echo "  sudo udevadm control --reload-rules && sudo udevadm trigger --action=add"
         fi
         if [[ $NEED_GROUP -eq 1 ]]; then
@@ -170,7 +175,7 @@ elif ! command -v sudo &>/dev/null; then
     echo ""
     echo "NOTE: sudo not found — run these as root yourself:"
     if [[ $NEED_RULES -eq 1 ]]; then
-        echo "  install -m 644 ${RULES_SRC} ${RULES_DST} && udevadm control --reload-rules && udevadm trigger --action=add"
+        echo "  install -m 644 ${RULES_SRC_DIR}/*.rules ${RULES_DST_DIR}/ && udevadm control --reload-rules && udevadm trigger --action=add"
     fi
     if [[ $NEED_GROUP -eq 1 ]]; then
         echo "  usermod -aG users ${USER}"
@@ -191,12 +196,12 @@ else
     if [[ $NEED_HELPER -eq 1 ]]; then
         echo "  • host-link helper + a NOPASSWD sudoers line for the DHCP-test op"
     fi
-    if sudo bash -s -- "$NEED_RULES" "$NEED_GROUP" "$RULES_SRC" "$RULES_DST" "$USER" "$NEED_HELPER" "$HELPER_SRC" "$HELPER_DST" "$SUDOERS_DST" <<'ROOT_BLOCK'
+    if sudo bash -s -- "$NEED_RULES" "$NEED_GROUP" "$RULES_SRC_DIR" "$RULES_DST_DIR" "$USER" "$NEED_HELPER" "$HELPER_SRC" "$HELPER_DST" "$SUDOERS_DST" <<'ROOT_BLOCK'
 set -euo pipefail
-need_rules="$1"; need_group="$2"; src="$3"; dst="$4"; who="$5"
+need_rules="$1"; need_group="$2"; src_dir="$3"; dst_dir="$4"; who="$5"
 need_helper="$6"; helper_src="$7"; helper_dst="$8"; sudoers_dst="$9"
 if [[ "$need_rules" == "1" ]]; then
-    install -m 644 "$src" "$dst"
+    install -m 644 "$src_dir"/*.rules "$dst_dir"/
     udevadm control --reload-rules
     udevadm trigger --action=add
     echo "  ✓ udev rules installed and applied"
@@ -266,4 +271,4 @@ echo "Config will be created at ${CONFIG_DIR}/config.json on first use."
 echo "See config.example.json in this repo for all available options."
 echo ""
 echo "Hubs other than Lenovo and Realtek RTS5411 may need their vendor ID"
-echo "uncommented in ${RULES_SRC} — then re-run this script."
+echo "uncommented in ${RULES_SRC_DIR}/70-asteroid-docking-bay.rules — then re-run this script."
