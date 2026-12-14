@@ -75,9 +75,15 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", MODE="0664", GROUP="users", TAG+="uacc
 # so the RUN fires with the ports already enumerated. Verify (no sudo):
 #     ls -l /sys/bus/usb/devices/*:1.0/*-port*/disable   # group 'users', -rw-rw-r--
 #
-ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $f && chgrp users $f && chmod g+w $f; done'"
-ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="17ef", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $f && chgrp users $f && chmod g+w $f; done'"
-# ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2109", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $f && chgrp users $f && chmod g+w $f; done'"
+# NOTE: the shell loop variable is written $$f, not $f — udev treats a single
+# '$' as the start of its own substitution and rejects "$f" as an invalid
+# substitution type (the RUN is dropped). '$$' is udev's escape for a literal
+# '$', so the shell receives "$f". (%p stays single — that IS the udev DEVPATH
+# substitution we want.)
+#
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $$f && chgrp users $$f && chmod g+w $$f; done'"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="17ef", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $$f && chgrp users $$f && chmod g+w $$f; done'"
+# ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2109", RUN+="/bin/sh -c 'for f in /sys%p/*:1.0/*-port*/disable; do test -e $$f && chgrp users $$f && chmod g+w $$f; done'"
 
 # ── AsteroidOS watches (for adb) ──────────────────────────────────────────────
 # AsteroidOS uses the Android gadget framework, so standard Android rules apply.
