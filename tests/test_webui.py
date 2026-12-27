@@ -563,16 +563,22 @@ def test_smart_column_is_pills_with_the_cycle_as_the_untested_state(tmp_path):
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert 'class="cbadge ppps"' in out["yes"] and ">ppps<" in out["yes"]
     assert 'class="cbadge no"' in out["no"] and "NO!" in out["no"]
+    # A NO! verdict is a dead end unless you can re-test it: the cycle IS the
+    # test, so the NO! pill is clickable to re-run it (e.g. after toggling a
+    # physical per-port power button that was holding VBUS on). Planted-bug:
+    # revert it to a static <span> and this fails.
+    assert "doCy('1-2:1')" in out["no"], out["no"]
     assert 'class="cbadge unk"' in out["unk"] and "doCy('1-2:1')" in out["unk"], out["unk"]
     assert "&#x21BA;" in out["unk"], "untested state must show the cycle glyph"
     # The cycle lives only in the smart cell now — not as a power-column icon.
-    # doCy has TWO call sites on purpose since 2026-08-09, with different jobs:
-    # the smart pill's cycle IS the switchability test and appears only while
-    # the verdict is unknown; the port toggle's menu offers a power cycle as a
-    # routine action. Same op, different intent and availability — but still
-    # one implementation, which is what "consolidated" protects.
+    # doCy has THREE call sites on purpose, with different jobs: the smart pill's
+    # cycle IS the switchability test and appears while the verdict is unknown OR
+    # a NO! (so a wrong NO! can be re-tested); the port toggle's menu offers a
+    # power cycle as a routine action. Same op, different intent and
+    # availability — but still one implementation, which is what "consolidated"
+    # protects.
     assert JS.count("function doCy(") == 1, "doCy has more than one implementation"
-    assert JS.count("doCy('") == 2, "expected doCy from the smart pill and the port menu only"
+    assert JS.count("doCy('") == 3, "expected doCy from the smart pill (unk + NO!) and the port menu"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

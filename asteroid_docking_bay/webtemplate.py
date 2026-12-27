@@ -744,12 +744,15 @@ function jsq(s){
 }
 function mkpwr(v){return v===true?'<span class="dot don"></span><span class="on">ON</span>':v===false?'<span class="dot doff"></span><span class="off">OFF</span>':'<span class="dim">---</span>'}
 function mksmart(p,slot,dis){
-  // Smart = can the port switch VBUS. A known verdict is a pill (green yes /
-  // red NO!). Untested shows the power-cycle in its place, because the cycle
-  // IS the test — one click cuts and restores power and records the verdict —
-  // so the control lives exactly where its result will land.
+  // Smart = can the port switch VBUS. The cycle IS the test: one click cuts and
+  // restores power and records the verdict, so the control lives exactly where
+  // its result lands. Untested (?) and a red NO! are BOTH clickable to run it —
+  // a NO! is often a physical per-port button holding VBUS on below software, so
+  // re-testing after toggling that button clears the verdict without a full
+  // re-onboard. A green ppps stays a static pill; routine re-cycling of a
+  // working port is the port menu's job.
   if(p.smart===true)return `<span class="cbadge ppps" title="${ux('PPPS — this port switches its own VBUS (per-port power switching)','this socket can switch its own power on and off')}">${ux('ppps','switchable')}</span>`;
-  if(p.smart===false)return `<span class="cbadge no" title="${ux('port cannot switch its own power (not smart)','this socket is always powered — it cannot be switched off')}">${ux('NO!','always on')}</span>`;
+  if(p.smart===false)return `<button class="cbadge no"${dis} onclick="pulseSelf(this);doCy('${slot}')" title="${ux('port reads as unable to switch its own VBUS (not smart) — click to re-test, e.g. after toggling the socket physical power button','this socket reads as always-on — click to re-test, e.g. after checking its physical button')}">${ux('NO!','always on')}</button>`;
   return `<button class="cbadge unk"${dis} onclick="pulseSelf(this);doCy('${slot}')" title="smart capability not tested — click to power-cycle the port and detect it">&#x21BA;</button>`;
 }
 function pulseSelf(el){
