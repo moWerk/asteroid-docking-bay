@@ -1232,8 +1232,10 @@ def _web_status_data(cfg: dict) -> list[dict]:
                 op_owns_slot, time.time())
             # A re-powered port must not keep claiming "down": that claim drives
             # both the grey power dot and the "shelved" connection text, and the
-            # port is demonstrably live. Strip only that claim; booting/worn/etc.
-            # stay. The repowered field carries the warning instead.
+            # port is demonstrably live. Strip only that claim so it reads as the
+            # normal live port it is; booting/worn/etc. stay. (The old orange
+            # "re-powered" pill that annotated this was removed 2026-12-27 at
+            # moWerk's request — it read as noise; the live state is enough.)
             _life = _lifecycle(
                 serial, adb_state in ("device", "ssh", "fastboot"), power)
             if _repowered and _life == "down":
@@ -1342,7 +1344,6 @@ def _web_status_data(cfg: dict) -> list[dict]:
                 "dev_link": (live or {}).get("link"),
                 "serial_mismatch": serial_mismatch,
                 "lifecycle": _life,
-                "repowered": _repowered,
                 "wear": bool((last_seen.get(serial) or {}).get("wear")) if serial else False,
                 "battery_cached": battery_cached, "last_live_ts": last_live_ts,
                 "geometry": geometry,
