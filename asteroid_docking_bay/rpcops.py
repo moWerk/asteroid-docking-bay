@@ -1980,9 +1980,14 @@ def _hub_hide(args):
 def _socket_set(args):
     """Set (or clear, with a blank value) a port's physical socket number, stored
     in the hub's `sockets` map. Ports sort by socket, so this records the rig's
-    physical socket order as you map it."""
+    physical socket order as you map it.
+
+    The number is shown as `sN` on the port label, so that is what a user types
+    back when asked for it. Accept an optional leading `s`/`S` rather than reject
+    `s7` as non-numeric — the old behaviour dropped the input and the UI showed
+    no error, so the socket silently never saved."""
     loc, port = args["loc"], int(args["port"])
-    raw = str(args.get("n", "")).strip()
+    raw = str(args.get("n", "")).strip().lstrip("sS").strip()
     with _config_lock:
         cfg = load_config()
         hub = next((h for h in cfg.get("hubs", []) if h["location"] == loc), None)

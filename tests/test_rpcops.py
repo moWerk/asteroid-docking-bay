@@ -55,10 +55,15 @@ def test_socket_set_stores_int_rejects_nonnumber_and_clears(monkeypatch):
     d = rpcops.DISPATCH._data["socket.set"]({"loc": "1-2", "port": 3, "n": "7"})
     assert d == {"ok": True, "socket": 7}
     assert store["hubs"][0]["sockets"]["3"] == 7           # stored as int → sorts
-    # non-numeric is rejected, leaves the value untouched
+    # The label shows the number as "sN", so a user types "s7" back. That must
+    # store 7, not be rejected as non-numeric and silently dropped.
+    assert rpcops.DISPATCH._data["socket.set"](
+        {"loc": "1-2", "port": 3, "n": "s9"}) == {"ok": True, "socket": 9}
+    assert store["hubs"][0]["sockets"]["3"] == 9
+    # genuinely non-numeric is still rejected, leaves the value untouched
     assert rpcops.DISPATCH._data["socket.set"](
         {"loc": "1-2", "port": 3, "n": "x"})["ok"] is False
-    assert store["hubs"][0]["sockets"]["3"] == 7
+    assert store["hubs"][0]["sockets"]["3"] == 9
     # blank clears
     d = rpcops.DISPATCH._data["socket.set"]({"loc": "1-2", "port": 3, "n": ""})
     assert d == {"ok": True, "socket": None}
