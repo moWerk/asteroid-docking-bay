@@ -1702,21 +1702,29 @@ def _direct_hub_view(cfg: dict, devices: dict, adb_paths: dict,
 
 
 def _orbit_hub_view(cfg: dict, on_rig_serials: set) -> dict:
-    """The Orbit port as a virtual hub-view: one row per watch reachable over
-    the air, whether or not it is also on a rig port right now.
+    """The Orbit port as a virtual hub-view: one row per watch that is reachable
+    over the air RIGHT NOW. It is a live view of which watches have WiFi up — so
+    you can see which ones can be unplugged from USB and still be reached — not a
+    roster of every watch ever launched into orbit.
 
-    It used to hide any watch that was docked, which made this a list of
-    watches that had LEFT rather than a list of what is reachable by WiFi. The
-    point of mirroring is continuity: the same watch appears on its port (how
-    it is wired) and here (how else it can be reached), so when the cable drops
-    nothing has to be rediscovered. Reachability comes
-    from the warmer-fed cache and battery/geometry from last_seen, so this stays
-    pure cache reads — no probe, no block.
+    A member that is not currently reachable is NOT listed (moWerk, 2026-12-27:
+    "it was never supposed to show watches that are not actively in orbit"). That
+    covers a watch brought down on purpose (landed), one that has simply dropped
+    off WiFi, and a docked watch whose radios are off — its USB port row already
+    shows it is present. A docked watch that IS reachable stays listed
+    (docked=True): that is the "unplug me and I'm still here" case the view
+    exists for.
 
-    Emitted even with NO members: the section header carries the launch-by-IP
-    input, so hiding the empty section hid the only way to (re)populate it —
-    after the 0.9 rig-test data reset the whole feature looked deleted
-    (2026-07-26). The frontend has always had the empty-state row for this."""
+    Reachability is a pure cache read (orbit.is_reachable_cached), battery and
+    geometry come from last_seen — no probe, no block on the status path. The
+    cache is fed by launch/rescan and by the warmer's orbit probe; while that
+    probe is disabled the view reflects only reachability confirmed by an
+    explicit launch or rescan.
+
+    Emitted even with NO rows: the section header carries the launch-by-IP input,
+    so hiding the empty section hid the only way to (re)populate it — after the
+    0.9 rig-test data reset the whole feature looked deleted (2026-07-26). The
+    frontend has always had the empty-state row for this."""
     members = orbit_members(cfg)
     # Which members are the watches currently connected here? A watch's
     # over-the-air identity and its USB one are different strings -- sol is
@@ -1733,20 +1741,13 @@ def _orbit_hub_view(cfg: dict, on_rig_serials: set) -> dict:
         if not isinstance(member, dict):
             continue
         reachable = orbit.is_reachable_cached(serial)
-        # A DOCKED watch earns its Orbit row only while WiFi actually answers.
-        # It is on the rig and its port row already says so; listing it here as
-        # "offline" adds a second row that reports a connection it does not
-        # have, for a watch that is plainly present. The row is the live claim
-        # "you can also reach this over the air", so it disappears the moment
-        # that stops being true.
-        #
-        # A watch that is NOT on the rig keeps its row either way: that row is
-        # the only place it exists, and dropping it when WiFi blinks would make
-        # the watch vanish entirely rather than show as offline with its
-        # last-known state.
-        docked = serial in on_rig_serials or serial in docked_members
-        if docked and not reachable and orbit.probed(serial):
+        # The row is the live claim "you can reach this over the air right now",
+        # so a member that is not reachable is not listed at all — whether it is
+        # docked (its port row already shows it is present), landed (radios off),
+        # or simply off WiFi. Only a currently-reachable watch earns a row.
+        if not reachable:
             continue
+        docked = serial in on_rig_serials or serial in docked_members
         cached = last_seen.get(serial) or {}
         machine = member.get("codename") or find_codename_for_serial(cfg, serial)
         observed = {"resolution": member.get("resolution")}
@@ -1754,19 +1755,17 @@ def _orbit_hub_view(cfg: dict, on_rig_serials: set) -> dict:
         rows.append({
             "codename": display, "machine": machine, "serial": serial,
             "orbit": True, "empty": False,
-            # Also sitting on a rig port right now. The row is shown ANYWAY:
-            # Orbit is the list of watches reachable over WiFi, and a docked
-            # watch that is also on WiFi is reachable both ways. Hiding it made
-            # the section a list of watches that had LEFT, which is a different
-            # and much less useful question.
+            # Also sitting on a rig port right now (reachable both ways). The
+            # flag lets the UI mark this as the "unplug me and I'm still here"
+            # case rather than a watch that lives only over the air.
             "docked": docked,
             # The identity the watch's PORT row shows, when the two are linked.
             # A watch answers different serials on different channels, and the
             # one worth displaying is the one a user can match against the rig.
             "docked_serial": member.get("docked_serial"),
             # Brought down on purpose: its radios were switched off from here.
-            # The row stays as the record of a watch nothing can reach, and as
-            # the only way back.
+            # A landed watch is not reachable, so it is not listed; the flag is
+            # carried only for a member that still answers while flagged.
             "landed": bool(member.get("landed")),
             "ip": member.get("ip"),
             # A reachable orbiting watch is a live SSH link, so the row and the

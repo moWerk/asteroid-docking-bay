@@ -1261,7 +1261,6 @@ def test_a_watch_that_enumerates_but_is_offline_still_counts_as_on_the_rig(monke
                         lambda p: {"adb": True, "ncm": False,
                                    "mass_storage_only": False, "interfaces": []})
     monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
-    monkeypatch.setattr(ws.orbit, "probed", lambda s: True)
     monkeypatch.setattr(ws, "_direct_hub_view", lambda *a, **k: None)
     monkeypatch.setattr(ws.last_seen, "get", lambda s: {})
 

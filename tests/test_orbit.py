@@ -254,14 +254,16 @@ def test_orbit_lists_a_docked_watch_too(monkeypatch):
     assert ws._orbit_hub_view(cfg, set())["ports"][0]["docked"] is False
 
 
-def test_orbit_hub_view_unreachable_keeps_last_known(monkeypatch):
+def test_orbit_hub_view_drops_an_unreachable_away_watch(monkeypatch):
+    # Orbit is a live view of what WiFi can reach right now (moWerk 2026-12-27),
+    # not a roster: a member that is not reachable is not listed, even when it is
+    # away (on no rig port) and we hold last-known battery for it. Planted bug:
+    # drop the `if not reachable: continue` and the stale row comes back.
     monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
     monkeypatch.setattr(ws.last_seen, "get",
                         lambda s: {"battery": 42, "last_live_ts": 9.0})
     cfg = {"orbit": {"S1": {"serial": "S1", "ip": "x", "codename": "pike"}}}
-    row = ws._orbit_hub_view(cfg, set())["ports"][0]
-    assert row["adb"] is None and row["reachable"] is False     # no live link
-    assert row["battery_cached"] == 42                          # but last-known shown
+    assert ws._orbit_hub_view(cfg, set())["ports"] == []
 
 
 def test_orbit_hub_view_renders_empty():
@@ -718,96 +720,88 @@ def test_one_orbiting_watch_does_not_claim_its_shelved_twins(monkeypatch):
         "guessed between two units of one model -- one of them is not on WiFi")
 
 
-def test_orbit_drops_a_docked_watch_that_is_not_reachable(monkeypatch):
-    """Two different meanings of an Orbit row, and only one survives going
-    offline.
-
-    For a DOCKED watch the row is a live claim -- "you can also reach this over
-    the air" -- so when WiFi stops answering the claim is false and the row
-    goes. The watch is plainly present on the rig and its port row says so; a
-    second row reporting a connection it does not have is just noise.
-
-    For a watch that is NOT on the rig, that row is the only place it exists.
-    Dropping it when WiFi blinks would make the watch vanish altogether instead
-    of showing offline with its last-known state.
+def test_orbit_lists_only_currently_reachable_watches(monkeypatch):
+    """Orbit is the live set of watches WiFi can reach right now (moWerk
+    2026-12-27). A member that is not reachable is dropped whether it is docked
+    or away; a reachable one is listed, with docked=True when it is also on a
+    rig port. This replaces the old "keep an away watch as an offline row with
+    its last-known state" rule.
     """
     monkeypatch.setattr(ws.last_seen, "get",
                         lambda s: {"battery": 42, "last_live_ts": 9.0})
     cfg = {"orbit": {"S1": {"serial": "S1", "ip": "x", "codename": "pike"}}}
 
     monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
-    monkeypatch.setattr(ws.orbit, "probed", lambda s: True)
-    assert ws._orbit_hub_view(cfg, {"S1"})["ports"] == [], (
-        "a docked watch with no WiFi was listed in Orbit anyway -- the row "
-        "claims a reachability it does not have, beside a port row that "
-        "already shows the watch is right here")
+    # docked + unreachable -> dropped (its port row already shows it is present)
+    assert ws._orbit_hub_view(cfg, {"S1"})["ports"] == []
+    # away + unreachable -> dropped too, no stale "offline" row
+    assert ws._orbit_hub_view(cfg, set())["ports"] == []
 
-    away = ws._orbit_hub_view(cfg, set())["ports"]
-    assert len(away) == 1 and away[0]["reachable"] is False, (
-        "an away watch vanished when WiFi dropped -- that row is the only "
-        "place it exists, so it must stay and show as offline")
-    assert away[0]["battery_cached"] == 42
-
-    # docked AND reachable is still listed: the claim is true
+    # reachable -> listed; docked=True when also on a rig port, else False
     monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: True)
     both = ws._orbit_hub_view(cfg, {"S1"})["ports"]
     assert len(both) == 1 and both[0]["docked"] is True
+    away = ws._orbit_hub_view(cfg, set())["ports"]
+    assert len(away) == 1 and away[0]["docked"] is False
 
 
-def test_a_docked_row_survives_until_wifi_has_actually_been_probed(monkeypatch):
-    """The reachability cache lives in memory, so after a restart every watch
-    reads "unreachable" until the first warmer pass lands -- indistinguishable
-    from one that is genuinely off WiFi.
-
-    Dropping docked rows on that made them vanish for a few seconds on every
-    restart and then reappear, which looks like the fleet flickering. Not yet
-    known is its own state: keep the row until there is an actual verdict.
+def test_a_never_probed_watch_is_not_listed(monkeypatch):
+    """The reachability cache lives in memory, so a never-probed serial reads as
+    not reachable (is_reachable_cached -> False). Orbit lists only what is
+    reachable NOW, so a member with no verdict yet is simply absent — it appears
+    once a launch, rescan or warmer pass confirms it is up. The old behaviour
+    kept a docked row alive until the first probe; that is gone with the strict
+    live view (moWerk 2026-12-27).
     """
     monkeypatch.setattr(ws.last_seen, "get", lambda s: {})
+    monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
     cfg = {"orbit": {"S1": {"serial": "S1", "ip": "x", "codename": "pike"}}}
-    monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
-
-    monkeypatch.setattr(ws.orbit, "probed", lambda s: False)      # never probed yet
-    assert len(ws._orbit_hub_view(cfg, {"S1"})["ports"]) == 1, (
-        "a docked watch was dropped from Orbit before its WiFi had been probed "
-        "even once -- every restart would blink the mirrored rows out")
-
-    monkeypatch.setattr(ws.orbit, "probed", lambda s: True)       # verdict is in
-    assert ws._orbit_hub_view(cfg, {"S1"})["ports"] == [], (
-        "an actual unreachable verdict no longer drops the row")
+    assert ws._orbit_hub_view(cfg, {"S1"})["ports"] == []
+    assert ws._orbit_hub_view(cfg, set())["ports"] == []
 
 
-def test_a_watch_back_on_usb_leaves_orbit_under_either_identity(monkeypatch):
-    """A watch that has come back to the rig should stop being listed as an
-    away watch, and its two serials must not stop that happening.
-
-    sol answers 4C111JEAYW00RJ over SSH and 0123456789ABCDEF over USB. Asking
-    only "is this member's serial connected" missed it entirely: the member was
-    treated as away, so the offline rule that keeps away watches visible kept
-    listing it -- "offline for 29 minutes" beside a watch sitting on ADB.
+def test_a_landed_watch_is_not_listed(monkeypatch):
+    """A landed watch had its radios switched off from here, so it is not
+    reachable and is not listed — the old "keep the landed row as the record and
+    the only way back" is gone (moWerk 2026-12-27). Relaunch by IP is still the
+    way back; the empty section header carries that input.
     """
     monkeypatch.setattr(ws.last_seen, "get", lambda s: {})
     monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: False)
-    monkeypatch.setattr(ws.orbit, "probed", lambda s: True)
+    cfg = {"orbit": {"S1": {"serial": "S1", "ip": "x", "codename": "pike",
+                            "landed": True}}}
+    assert ws._orbit_hub_view(cfg, set())["ports"] == []
+
+
+def test_a_reachable_docked_watch_is_marked_docked_under_either_identity(monkeypatch):
+    """A watch on the rig answers different serials on USB and over the air (sol
+    is 4C111JEAYW00RJ over SSH, 0123456789ABCDEF over USB). When it is reachable
+    its Orbit row must be marked docked=True under either identity, so a mirrored
+    watch reads as "also on a port", not as a separate remote-only one. (When it
+    is unreachable it is simply not listed — that is covered above.)
+    """
+    monkeypatch.setattr(ws.last_seen, "get", lambda s: {})
+    monkeypatch.setattr(ws.orbit, "is_reachable_cached", lambda s: True)
 
     cfg = {"serials": {"0123456789ABCDEF": "sol"},
            "orbit": {"4C111JEAYW00RJ": {"serial": "4C111JEAYW00RJ", "ip": "sol",
                                         "codename": "sol"}}}
+    # connected under its USB identity -> matched to its member, docked=True
+    row = ws._orbit_hub_view(cfg, {"0123456789ABCDEF"})["ports"]
+    assert len(row) == 1 and row[0]["docked"] is True, (
+        "a docked watch was not matched to its orbit member across its two "
+        "serials, so it reads as a separate remote-only watch")
+    # nothing connected -> reachable but not docked
+    away = ws._orbit_hub_view(cfg, set())["ports"]
+    assert len(away) == 1 and away[0]["docked"] is False
 
-    # connected under its USB identity -> the member is the same watch
-    assert ws._orbit_hub_view(cfg, {"0123456789ABCDEF"})["ports"] == [], (
-        "a watch back on USB was still listed as an away watch gone offline, "
-        "because its USB serial and its over-the-air serial are different")
-
-    # nothing connected -> it is genuinely away, so it stays and shows offline
-    assert len(ws._orbit_hub_view(cfg, set())["ports"]) == 1
-
-    # the explicit link works too, without any codename involved
+    # the explicit docked_serial link marks docked too, without a codename match
     cfg2 = {"serials": {},
             "orbit": {"WIFI-ID": {"serial": "WIFI-ID", "ip": "x",
                                   "codename": "beluga", "auto": True,
                                   "docked_serial": "USB-ID"}}}
-    assert ws._orbit_hub_view(cfg2, {"USB-ID"})["ports"] == []
+    r2 = ws._orbit_hub_view(cfg2, {"USB-ID"})["ports"]
+    assert len(r2) == 1 and r2[0]["docked"] is True
 
 
 def test_direct_view_names_a_watch_the_registry_knows(monkeypatch):

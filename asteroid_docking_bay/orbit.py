@@ -70,18 +70,8 @@ def note_reachable(serial, ok):
 
 
 def is_reachable_cached(serial):
-    """The last warmer verdict for a serial — False when never probed."""
+    """The last warmer verdict for a serial — False when never probed. The
+    Orbit view lists a member only while this is True, so a never-probed or
+    off-WiFi watch is simply absent rather than shown as a stale offline row."""
     entry = _reach.get(serial)
     return bool(entry and entry["reachable"])
-
-
-def probed(serial) -> bool:
-    """Whether this serial has a verdict at all yet.
-
-    The cache is in memory, so after a restart everything reads "unreachable"
-    until the first warmer pass lands. That is indistinguishable from a watch
-    that is genuinely off WiFi, and a caller that drops rows on False makes
-    them vanish for a few seconds on every restart. Not-yet-known is its own
-    state and callers that act on absence need to ask for it.
-    """
-    return serial in _reach
