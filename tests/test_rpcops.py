@@ -2384,3 +2384,20 @@ def test_hostlink_helper_refuses_non_watch_iface():
     r = subprocess.run(["bash", "libexec/adb-hostlink", "eth0", "down"],
                        capture_output=True, text=True)
     assert r.returncode == 3 and "refusing" in r.stderr
+
+
+def test_watch_image_mainline_falls_back_to_base_photo(monkeypatch):
+    """A mainline software port shares its base watch's product photo: there is
+    no sparrow-mainline.png, so watch.image for "sparrow-mainline" must resolve
+    to sparrow's image. (image_of returns None for it — it is not a shared
+    MACHINE image, just a shared picture.) Planted bug: drop the "-mainline"
+    strip and this returns ok:false."""
+    import base64
+    png = b"\x89PNG\r\n\x1a\nDATA"
+    monkeypatch.setattr(rpcops, "watch_image_bytes",
+                        lambda cn: png if cn == "sparrow" else None)
+    d = rpcops.DISPATCH._data["watch.image"]({"codename": "sparrow-mainline"})
+    assert d["ok"] is True
+    assert base64.b64decode(d["png_b64"]) == png
+    # a bare unknown codename still misses (no spurious stripping)
+    assert rpcops.DISPATCH._data["watch.image"]({"codename": "nope"})["ok"] is False

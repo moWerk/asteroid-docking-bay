@@ -886,6 +886,12 @@ def _watch_image(args):
         # image for the pair. Fall back to the image the family ships, so
         # naming a watch more precisely never costs it its picture.
         base = image_of(codename)
+        if not base and codename and codename.lower().endswith("-mainline"):
+            # A mainline software port (e.g. sparrow-mainline) is the SAME
+            # physical watch as its base — a different kernel/build, one product
+            # photo. It is NOT a shared MACHINE image, so it does not belong in
+            # watch_variants.json; only the picture is shared, resolved here.
+            base = codename[: -len("-mainline")]
         if base:
             data = watch_image_bytes(base)
     if not data:
