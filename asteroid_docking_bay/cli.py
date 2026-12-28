@@ -198,11 +198,15 @@ def cmd_status(args, cfg: dict):
             rows.append((shown, f"{loc}:p{port}", power_str, smart_str, adb_state, battery_str))
 
     # Show ADB-visible watches not yet mapped to a hub port.
-    for serial, state in devices.items():
+    for serial in devices:
         if serial in seen_serials:
             continue
         codename = cfg.get("serials", {}).get(serial) or get_watch_codename(serial) or serial
-        rows.append((codename, "(unmapped)", "---", "--", state, "--"))
+        # adb_devices() values are per-device dicts now, so pull the state
+        # string through _adb_state like the mapped path above — formatting the
+        # raw dict into the table column raises TypeError (cli.py:216).
+        adb_state = _adb_state(devices, serial) or "--"
+        rows.append((codename, "(unmapped)", "---", "--", adb_state, "--"))
 
     if not rows:
         print("No watches configured.  Run: asteroid-docking-bay map")

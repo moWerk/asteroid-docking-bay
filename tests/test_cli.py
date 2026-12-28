@@ -77,6 +77,28 @@ def test_status_table_shows_a_watch_in_fastboot(monkeypatch, capsys):
     assert "sturgeon" in out
 
 
+def test_status_does_not_crash_on_an_unmapped_adb_watch(monkeypatch, capsys):
+    """adb_devices() values are per-device dicts. An adb-visible watch that is
+    NOT on a configured port takes the "(unmapped)" path, which used to put the
+    raw dict into the table and raise TypeError formatting it (cli.py:216). It
+    only fires when such a watch is present. Planted-bug: feed the raw dict to
+    the row instead of _adb_state and this raises instead of printing the state.
+    """
+    import argparse
+    from asteroid_docking_bay import cli
+    monkeypatch.setattr(cli, "adb_devices",
+                        lambda: {"UNMAP1": {"status": "device", "usb": "3-1"}})
+    monkeypatch.setattr(cli, "_fastboot_devices", lambda: {})
+    monkeypatch.setattr(cli, "uhubctl_get_power", lambda loc, port: False)
+    monkeypatch.setattr(cli, "get_watch_codename", lambda s: None)
+    monkeypatch.setattr(cli, "get_battery_level", lambda s: None)
+    cli.cmd_status(argparse.Namespace(json=False), _status_cfg())
+    out = capsys.readouterr().out
+    assert "(unmapped)" in out and "UNMAP1" in out
+    assert "device" in out          # the extracted status string …
+    assert "{" not in out           # … not the raw dict
+
+
 def test_status_json_reuses_the_web_status_document(monkeypatch, capsys):
     """--json must emit the SAME document the web UI renders, not a second
     status implementation that can drift from it."""
