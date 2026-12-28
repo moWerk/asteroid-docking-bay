@@ -207,3 +207,11 @@ release notes for what "verified" means in this project.
 - Every USB-touching subprocess is bounded by a timeout.
 - adb evidence outranks hub status registers (PPPS test hierarchy).
 - No parallel USB reads: the warmer is sequential and gently paced.
+- **Canon ops** — the operations the rig actually offers: the named ops in
+  `rpcops.py` (the op table), reached through the CLI, the web UI, or the
+  RPC/API. They carry the safety the rig depends on — oplocks, serialized
+  power, brownout and verification guards. Work the fleet through them;
+  don't hand-roll `uhubctl`/`adb`/sysfs calls or one-off scripts for a thing
+  an op already does, because an invented command bypasses those guards. If a
+  needed capability has no op, add one in a reviewable diff (a test pins the
+  op list) rather than route around the table.
